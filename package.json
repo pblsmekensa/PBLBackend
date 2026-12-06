@@ -1,6 +1,6 @@
 {
   "name": "pblticketscanner-backend-v2",
-  "description": "Kode sumber backend pblsmekensa",
+  "description": "kode sumber backend pblsmekensa",
   "version": "2.5.3",
   "author": "pblsmekensa org",
   "main": "index.js",
