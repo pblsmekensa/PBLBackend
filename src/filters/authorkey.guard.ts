@@ -8,6 +8,7 @@ import {
 import { ModuleRef } from '@nestjs/core';
 import { AuthGuard } from './auth.guard';
 import { ScannerKeyGuard } from '../routes/tickets/tickets.guard';
+import { DeviceBlockedException } from '../routes/devices/device-blocked.exception';
 
 @Injectable()
 export class AuthOrScannerKeyGuard implements CanActivate {
@@ -28,6 +29,7 @@ export class AuthOrScannerKeyGuard implements CanActivate {
       try {
         if (await guard.canActivate(ctx)) return true;
       } catch (e) {
+        if (e instanceof DeviceBlockedException) throw e;
         if (e instanceof HttpException && [401, 403].includes(e.getStatus())) {
           continue;
         }

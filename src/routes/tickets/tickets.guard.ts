@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { timingSafeEqual } from 'crypto';
 import { AppVersionService } from './app-version.service';
+import { DevicesService } from '../devices/devices.service';
 
 function parseVersion(v: string): number[] {
   return v
@@ -28,7 +29,20 @@ function isOlder(current: string, minimum: string): boolean {
 
 @Injectable()
 export class ScannerKeyGuard implements CanActivate {
-  constructor(private readonly versions: AppVersionService) {}
+  constructor(
+    private readonly versions: AppVersionService,
+    private readonly devices: DevicesService,
+  ) {}
+
+  private assertDevice(header: unknown): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.devices.assertAllowed(header, (err, blocked) => {
+        if (err) return reject(new Error(err));
+        if (blocked) return reject(blocked);
+        return resolve();
+      });
+    });
+  }
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest();
@@ -45,6 +59,9 @@ export class ScannerKeyGuard implements CanActivate {
     }
 
     await this.checkVersion(req.headers['x-app-version']);
+    if (req.headers['x-app-version'] !== '-1') {
+      await this.assertDevice(req.headers['x-device-id']);
+    }
     return true;
   }
 

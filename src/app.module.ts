@@ -11,6 +11,7 @@ import { AuthModule } from './routes/auth/auth.module';
 import { AdminsModule } from './routes/admins/admins.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { StreamModule } from './stream/stream.module';
+import { DevicesModule } from './routes/devices/devices.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { StreamModule } from './stream/stream.module';
     AdminsModule,
     RealtimeModule,
     StreamModule,
+    DevicesModule,
   ],
   controllers: [AppController],
   providers: [
