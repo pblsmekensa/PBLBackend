@@ -85,3 +85,30 @@ export const ticket = pgTable(
     ),
   ],
 );
+
+export const device = pgTable(
+  'Device',
+  {
+    id: text('id').primaryKey(),
+    label: text('label').notNull().default('Scanner'),
+    deviceId: text('deviceId'),
+    appVersion: text('appVersion'),
+    lastIp: text('lastIp'),
+    firstSeenAt: timestamp('firstSeenAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastSeenAt: timestamp('lastSeenAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    blocked: boolean('blocked').notNull().default(false),
+    blockedAt: timestamp('blockedAt', { withTimezone: true }),
+    blockedBy: text('blockedBy'),
+    blockReason: text('blockReason'),
+  },
+  (table) => [
+    index('Device_blocked_idx').using(
+      'btree',
+      table.blocked.asc().nullsLast().op('bool_ops'),
+    ),
+  ],
+);
