@@ -1,3 +1,7 @@
+/*
+ * Definisi skema database (drizzle ORM): tabel Config, Session, ScanLog, User,
+ * Ticket, dan Device beserta indeks dan relasinya.
+ */
 import {
   pgTable,
   text,
@@ -10,17 +14,25 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
+/* Hasil sebuah scan: tiket sah, sudah pernah dipakai, atau tidak ditemukan. */
 export const scanResult = pgEnum('ScanResult', [
   'VALID',
   'ALREADY_SCANNED',
   'NOT_FOUND',
 ]);
 
+/*
+ * Tabel key-value untuk pengaturan aplikasi, mis. APP_VER, APP_DESC, SCANNER_STATUS, IS_FINAL, HOME_ICON.
+ */
 export const config = pgTable('Config', {
   id: text().primaryKey().notNull(),
   value: text().notNull(),
 });
 
+/*
+ * Sesi login dan token websocket. Kolom `key` membedakan jenisnya (COOKIE_KEY untuk login admin,
+ * COOKIE_WS untuk token websocket); `username` kosong pada token websocket.
+ */
 export const session = pgTable('Session', {
   id: text().primaryKey().notNull(),
   loginAt: timestamp({ withTimezone: true, mode: 'string' }).notNull(),
@@ -34,6 +46,7 @@ export const scanLog = pgTable(
   {
     id: serial().primaryKey().notNull(),
     code: text().notNull(),
+    /* Null jika kode yang discan tidak cocok dengan tiket mana pun. */
     ticketId: text(),
     result: scanResult().notNull(),
     createdAt: timestamp({ precision: 3, mode: 'string' })
@@ -51,6 +64,7 @@ export const scanLog = pgTable(
       name: 'ScanLog_ticketId_fkey',
     })
       .onUpdate('cascade')
+      /* Menghapus tiket tidak ikut menghapus lognya; ticketId log menjadi null. */
       .onDelete('set null'),
   ],
 );
@@ -58,6 +72,7 @@ export const scanLog = pgTable(
 export const user = pgTable('User', {
   username: text().primaryKey().notNull(),
   password: text(),
+  /* Daftar izin dipisah koma (mis. change_password); "-" berarti tidak punya izin khusus. */
   specific_permissions: text(),
 });
 
@@ -67,6 +82,7 @@ export const ticket = pgTable(
     id: text().primaryKey().notNull(),
     nama: text().notNull(),
     kelas: text().notNull(),
+    /* Penanda tiket sudah dipakai; scannedAt mencatat waktunya (UTC). */
     scanned: boolean().default(false).notNull(),
     scannedAt: timestamp({ precision: 3, mode: 'string' }),
     createdAt: timestamp({ precision: 3, mode: 'string' })
@@ -86,6 +102,10 @@ export const ticket = pgTable(
   ],
 );
 
+/*
+ * Perangkat scanner yang pernah terhubung. `id` bukan ID asli perangkat, melainkan fingerprint (HMAC) darinya;
+ * admin dapat memblokir perangkat lewat kolom blocked.
+ */
 export const device = pgTable(
   'Device',
   {

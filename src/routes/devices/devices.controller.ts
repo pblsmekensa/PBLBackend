@@ -1,3 +1,7 @@
+/*
+ * Endpoint /devices untuk admin: melihat daftar perangkat scanner, memblokir, dan membuka blokir.
+ * Semuanya memerlukan login admin.
+ */
 import {
   Body,
   Controller,

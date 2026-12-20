@@ -1,3 +1,7 @@
+/*
+ * Mengambil ikon Home: nama file dibaca dari config HOME_ICON, lalu file-nya
+ * diambil dari bucket R2 dan dialirkan langsung ke klien.
+ */
 import { Injectable, Inject, HttpStatus, Logger } from '@nestjs/common';
 import type { Response } from 'express';
 import { eq } from 'drizzle-orm';
@@ -7,7 +11,6 @@ import { config } from '../../database/drizzle/schema';
 import { Utils } from '../../utils/Utils';
 import { BucketService } from '../../database/bucket.service';
 import { toCallback } from '../../types/types.dto';
-import { StreamableFile } from '@nestjs/common';
 
 @Injectable()
 export class ConfigsService {
@@ -29,6 +32,7 @@ export class ConfigsService {
         .where(eq(config.id, 'HOME_ICON')),
       (err, rows) => {
         if (err || !rows) return this.fail(res, err);
+        /* Nilai config hanya berisi nama file; lokasinya selalu di folder icon/ pada bucket. */
         const iconPath = rows[0].value;
 
         this.bucket.getObject({ key: `icon/${iconPath}` }, (err, obj) => {
@@ -43,6 +47,7 @@ export class ConfigsService {
 
           res.set({
             'Content-Type': obj.contentType,
+            /* Selalu validasi ke server (ETag) agar ikon yang diganti admin cepat terlihat. */
             'Cache-Control': 'no-cache',
             ...(obj.contentLength && {
               'Content-Length': String(obj.contentLength),
@@ -52,10 +57,14 @@ export class ConfigsService {
 
           obj.stream.on('error', (e) => {
             this.logger.error(e.message);
+            /*
+             * Jika error terjadi sebelum respons dimulai, balas 500. Jika sudah terlanjur mengirim sebagian, koneksi diputus.
+             */
             if (!res.headersSent) this.fail(res, e.message);
             else res.destroy();
           });
 
+          /* File dialirkan langsung ke respons tanpa dimuat seluruhnya ke memori. */
           obj.stream.pipe(res);
         });
       },

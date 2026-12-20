@@ -1,3 +1,8 @@
+/*
+ * ScannerKeyGuard: pintu masuk untuk request dari aplikasi scanner. Memeriksa
+ * (1) scanner key, (2) versi aplikasi tidak lebih lama dari versi minimum, dan
+ * (3) perangkat tidak sedang diblokir admin.
+ */
 import {
   CanActivate,
   ExecutionContext,
@@ -16,6 +21,7 @@ function parseVersion(v: string): number[] {
     .map((n) => parseInt(n, 10) || 0);
 }
 
+/* Membandingkan versi per bagian secara numerik ("1.10.0" lebih baru dari "1.9.0"). */
 function isOlder(current: string, minimum: string): boolean {
   const a = parseVersion(current);
   const b = parseVersion(minimum);
@@ -34,6 +40,9 @@ export class ScannerKeyGuard implements CanActivate {
     private readonly devices: DevicesService,
   ) {}
 
+  /*
+   * Membungkus callback DevicesService.assertAllowed menjadi Promise; menolak (reject) jika perangkat diblokir.
+   */
   private assertDevice(header: unknown): Promise<void> {
     return new Promise((resolve, reject) => {
       this.devices.assertAllowed(header, (err, blocked) => {
@@ -54,11 +63,16 @@ export class ScannerKeyGuard implements CanActivate {
 
     const a = Buffer.from(key);
     const b = Buffer.from(expected);
+    /*
+     * timingSafeEqual membandingkan dalam waktu konstan agar key tidak bisa ditebak lewat selisih waktu respons.
+     * Panjang dicek dulu karena timingSafeEqual melempar error bila panjangnya berbeda.
+     */
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
       throw new UnauthorizedException('Scanner key tidak valid');
     }
 
     await this.checkVersion(req.headers['x-app-version']);
+    /* Request dari spreadsheet (versi "-1") tidak punya ID perangkat, jadi cek blokir dilewati. */
     if (req.headers['x-app-version'] !== '-1') {
       await this.assertDevice(req.headers['x-device-id']);
     }
@@ -75,6 +89,7 @@ export class ScannerKeyGuard implements CanActivate {
 
     if (isOlder(raw, latest)) {
       throw new HttpException(
+        /* Status 426 (Upgrade Required) dikenali aplikasi scanner untuk menampilkan layar update. */
         'Versi aplikasi sudah usang. Silakan update.',
         426,
       );

@@ -1,3 +1,6 @@
+/*
+ * Logika info versi aplikasi dan pembuatan link unduh APK dari R2.
+ */
 import { HttpStatus, Injectable, Logger, Inject } from '@nestjs/common';
 import type { Response } from 'express';
 import { Utils } from '../../utils/Utils';
@@ -9,6 +12,7 @@ import { toCallback } from '../../types/types.dto';
 import { eq, or } from 'drizzle-orm';
 
 const APK_CONTENT_TYPE = 'application/vnd.android.package-archive';
+/* Link unduh berlaku 1 jam. */
 const URL_EXPIRES_IN = 3600;
 
 @Injectable()
@@ -42,6 +46,10 @@ export class AppsService {
           url: process.env['DOWNLOAD_URL'] ?? '',
         };
 
+        /*
+         * Respons ditulis manual (bukan Utils.response) karena info disertakan dua kali: di `result` dan di level atas
+         * (`...info`), supaya cocok dengan klien yang membaca salah satu bentuknya (lihat services/version.ts di aplikasi).
+         */
         return void res.status(HttpStatus.OK).json({
           status_code: HttpStatus.OK,
           ok: true,
@@ -66,6 +74,7 @@ export class AppsService {
       (err, rows) => {
         if (err || !rows) return this.fail(res, err);
 
+        /* Nama file APK mengikuti versi terbaru di config, mis. <R2_APK_KEY>-v1.2.3.apk. */
         const filename = `${process.env['R2_APK_KEY']}-v${rows[0]?.value}.apk`;
 
         this.bucket.getSignedDownloadUrl(

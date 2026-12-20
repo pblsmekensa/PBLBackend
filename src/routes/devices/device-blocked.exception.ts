@@ -1,3 +1,8 @@
+/*
+ * Exception 403 khusus untuk perangkat yang diblokir admin. Dibuat sebagai kelas
+ * tersendiri agar guard dapat membedakannya dari 403 biasa dan menghentikan
+ * pemeriksaan (lihat AuthOrScannerKeyGuard).
+ */
 import { ForbiddenException } from '@nestjs/common';
 
 export class DeviceBlockedException extends ForbiddenException {

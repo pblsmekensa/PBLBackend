@@ -1,3 +1,7 @@
+/*
+ * Mengambil versi aplikasi terbaru (config APP_VER) dengan cache singkat.
+ * Dipakai guard pada setiap request scan, sehingga tanpa cache akan menjadi satu query database per request.
+ */
 import {
   Inject,
   Injectable,
@@ -10,8 +14,10 @@ import type { Database } from '../../database/database.provider';
 
 @Injectable()
 export class AppVersionService {
+  /* Cache berlaku 10 detik. */
   private static readonly TTL_MS = 10_000;
   private cache?: { value: string; at: number };
+  /* Permintaan yang datang bersamaan berbagi satu query yang sedang berjalan. */
   private inflight?: Promise<string>;
 
   constructor(@Inject(DB) private readonly db: Database) {}
@@ -28,6 +34,9 @@ export class AppVersionService {
 
     try {
       return await this.inflight;
+      /*
+       * Jika database gagal: pakai nilai cache lama (walau kedaluwarsa); jika belum ada cache sama sekali, balas 503.
+       */
     } catch {
       if (cached) return cached.value;
       throw new ServiceUnavailableException('Gagal memeriksa versi aplikasi');

@@ -1,3 +1,8 @@
+/*
+ * Logika autentikasi admin berbasis sesi di database: login (verifikasi password
+ * argon2 lalu membuat sesi + cookie), logout, cek status login, dan penerbitan
+ * token websocket.
+ */
 import { Injectable, Inject, Logger, HttpStatus } from '@nestjs/common';
 import type { Response, Request } from 'express';
 import { Utils } from '../../utils/Utils';
@@ -8,6 +13,7 @@ import { toCallback, Callback } from '../../types/types.dto';
 import { eq, lt, and, gt, or } from 'drizzle-orm';
 import { Password } from '../../utils/Password';
 
+/* Masa berlaku sesi/cookie dalam milidetik. */
 const maxAge = Number(process.env['COOKIE_MAXAGE']);
 
 @Injectable()
@@ -29,6 +35,9 @@ export class AuthService {
         );
       }
 
+      /*
+       * Izin disimpan sebagai teks dipisah koma; "-" berarti tidak ada, dikembalikan ke klien sebagai array.
+       */
       const perm = String(logInfo['specific_permissions']);
       const spl = perm !== '-' ? perm.split(',') : [];
       return Utils.response(res, HttpStatus.OK, true, 'Success!', null, {
@@ -69,11 +78,13 @@ export class AuthService {
             );
           }
 
+          /* ID sesi acak 100 karakter; inilah isi cookie login. */
           const logId = Utils.generateID(100);
           const now = Date.now();
           const nowIso = new Date(now).toISOString();
 
           toCallback(
+            /* Sekalian membersihkan sesi yang sudah kedaluwarsa setiap ada login baru. */
             this.db.delete(session).where(lt(session.expiredAt, nowIso)),
             (err) => {
               if (err) return this.fail(res, err);
@@ -90,6 +101,9 @@ export class AuthService {
                   if (err) return this.fail(res, err);
 
                   res.cookie(String(process.env['COOKIE_KEY']), logId, {
+                    /*
+                     * Atribut domain (COOKIE_DOMAIN) hanya dipasang di luar mode dev (parameter kedua).
+                     */
                     ...this.cookieOptions(
                       String(process.env['COOKIE_SAMESITE']) as
                         'lax' | 'strict' | 'none',
@@ -108,6 +122,7 @@ export class AuthService {
     );
   }
 
+  /* Menghapus sesi login dan token websocket sekaligus, baik di database maupun di cookie browser. */
   signOut(res: Response, req: Request) {
     const loginKey = String(process.env['COOKIE_KEY']);
     const wsKey = String(process.env['COOKIE_WS']);
@@ -166,6 +181,9 @@ export class AuthService {
           );
         }
         const genId = Utils.generateID(10);
+        /*
+         * Token websocket lebih pendek dan berawalan ws_-; tidak terkait username, hanya membuktikan klien sudah login.
+         */
         const taId = `ws_-${genId}`;
         const now = Date.now();
         const nowIso = new Date(now).toISOString();
@@ -194,6 +212,9 @@ export class AuthService {
     );
   }
 
+  /*
+   * Cookie: HttpOnly (tak terbaca JavaScript), Secure, dan SameSite default "none" supaya bisa dikirim lintas-origin dari frontend.
+   */
   private cookieOptions(
     sameSite?: 'lax' | 'strict' | 'none',
     useDomain?: boolean,

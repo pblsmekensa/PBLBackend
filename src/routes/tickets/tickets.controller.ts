@@ -1,3 +1,7 @@
+/*
+ * Daftar endpoint /tickets. Pembagian akses: AuthGuard = khusus admin login,
+ * ScannerKeyGuard = aplikasi scanner, AuthOrScannerKeyGuard = keduanya boleh.
+ */
 import {
   Body,
   Controller,
@@ -52,6 +56,7 @@ export class TicketsController {
     return this.tickets.clearLog(res);
   }
 
+  /* Dibaca oleh aplikasi scanner (polling cadangan) dan juga dashboard admin. */
   @Get('scannerStatus')
   @UseGuards(AuthOrScannerKeyGuard)
   getStatus(@Res() res: Response): void {

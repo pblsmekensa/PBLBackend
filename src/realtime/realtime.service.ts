@@ -1,3 +1,9 @@
+/*
+ * Sumber data realtime. Mendengarkan notifikasi PostgreSQL (LISTEN/NOTIFY) lalu
+ * menyiarkan perubahan ke semua klien socket: status scanner, versi aplikasi,
+ * statistik tiket, dan sinyal refresh log. Notifikasi dikirim lewat pg_notify
+ * (dari kode, atau dari sisi database untuk channel config_changed dan scan_log_changed).
+ */
 import {
   Inject,
   Injectable,
@@ -25,6 +31,7 @@ export type TicketStatsEvent = {
   perYear: { year: number; scanned: number }[];
 };
 
+/* Jeda sambung ulang LISTEN: mulai 3 detik, naik eksponensial sampai maksimal 30 detik. */
 const RECONNECT_BASE_MS = 3_000;
 const RECONNECT_MAX_MS = 30_000;
 
@@ -33,11 +40,15 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RealtimeService.name);
   private server: Server | null = null;
 
+  /*
+   * Koneksi pg khusus untuk LISTEN (bukan dari pool) karena harus tetap terbuka selama aplikasi berjalan.
+   */
   private listener: PgClient | null = null;
   private reconnectTimer?: NodeJS.Timeout;
   private attempts = 0;
   private destroyed = false;
   private statsTimer?: NodeJS.Timeout;
+  /* Penanda ada perubahan yang masuk saat jeda throttle statistik masih berjalan. */
   private statsDirty = false;
 
   constructor(@Inject(DB) private readonly db: Database) {}
@@ -69,6 +80,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getTicketStats(): Promise<TicketStatsEvent> {
+    /*
+     * Tahun scan dihitung dalam zona Asia/Jakarta (scannedAt tersimpan sebagai UTC), supaya scan di sekitar pergantian tahun masuk tahun yang benar.
+     */
     const yr = sql<number>`extract(year from (${ticket.scannedAt} at time zone 'UTC' at time zone 'Asia/Jakarta'))::int`;
 
     const [[totals], perYear] = await Promise.all([
@@ -120,6 +134,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /*
+   * Throttle: statistik disiarkan paling sering sekali per detik. Perubahan beruntun digabung dan disiarkan satu kali lagi di akhir jeda.
+   */
   private scheduleStats(): void {
     if (this.statsTimer) {
       this.statsDirty = true;
@@ -145,6 +162,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
 
     let client: PgClient;
     try {
+      /* Driver pg dimuat dinamis; jika gagal dimuat, LISTEN dilewati tanpa menjatuhkan aplikasi. */
       const { Client } = await import('pg');
       client = new Client({
         connectionString: url,
@@ -156,6 +174,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    /* Flag agar error dan end yang datang berurutan hanya memicu satu kali sambung ulang. */
     let retried = false;
     const retry = () => {
       if (retried) return;
@@ -164,6 +183,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       client.end().catch(() => {});
       if (this.destroyed) return;
 
+      /* Backoff eksponensial: 3 dtk, 6 dtk, 12 dtk, ... maksimal 30 dtk. */
       const delay = Math.min(
         RECONNECT_BASE_MS * 2 ** this.attempts,
         RECONNECT_MAX_MS,
@@ -182,6 +202,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     });
     client.on('end', retry);
 
+    /*
+     * Pemetaan channel -> aksi: ticket_changed memicu statistik, config_changed menyiarkan status/versi terbaru, scan_log_changed memicu refresh log.
+     */
     client.on('notification', (msg) => {
       if (msg.channel === 'ticket_changed') {
         this.scheduleStats();
@@ -213,6 +236,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       }
 
       this.listener = client;
+      /*
+       * Setelah tersambung ulang, kirim ulang statistik dan sinyal refresh karena notifikasi selama terputus tidak terkirim.
+       */
       const wasReconnect = this.attempts > 0;
       this.attempts = 0;
       this.logger.log('LISTEN aktif');
@@ -226,6 +252,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /* Membersihkan timer dan koneksi LISTEN saat aplikasi dihentikan. */
   onModuleDestroy(): void {
     this.destroyed = true;
     if (this.statsTimer) clearTimeout(this.statsTimer);

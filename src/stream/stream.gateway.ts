@@ -1,3 +1,10 @@
+/*
+ * Gateway socket.io untuk namespace /stream: meneruskan frame kamera dari
+ * aplikasi scanner ke dashboard admin (viewer) secara live. Ada dua peran:
+ * `scanner` (pengirim frame, lihat services/frameStreamer.ts di aplikasi) dan
+ * `viewer` (penonton). Pengelompokan memakai room socket.io:
+ * "scanners", "viewers", "<deviceId>:scanner", dan "<deviceId>:viewer".
+ */
 import {
   Inject,
   OnModuleDestroy,
@@ -29,8 +36,11 @@ interface Claims {
   room: string;
 }
 
+/* Format ID stream (room) yang diterima. */
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/* Frame lebih besar dari ~150 KB ditolak. */
 const MAX_FRAME_BYTES = 150_000;
+/* Jarak minimal antar frame per scanner (~33 fps maksimum); frame yang terlalu rapat diabaikan. */
 const MIN_FRAME_GAP_MS = 30;
 
 @WebSocketGateway({
@@ -38,6 +48,7 @@ const MIN_FRAME_GAP_MS = 30;
   cors: {
     origin: (process.env.ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
   },
+  /* Batas ukuran satu pesan socket (256 KB), sedikit di atas batas frame. */
   maxHttpBufferSize: 256 * 1024,
 })
 export class StreamGateway
@@ -56,6 +67,9 @@ export class StreamGateway
     private readonly devices: DevicesService,
   ) {}
 
+  /*
+   * Saat perangkat diblokir, socket scanner-nya diputus; setiap perubahan blokir juga memberi tahu viewer agar daftar perangkat dimuat ulang.
+   */
   onModuleInit() {
     this.sub = this.devices.events$.subscribe((e) => {
       if (e.type === 'blocked') void this.kick(e.id);
@@ -100,15 +114,22 @@ export class StreamGateway
     );
     try {
       const { role, room } = await this.authenticate(client);
+      /*
+       * Klien bisa saja sudah putus selama menunggu proses async; hentikan agar tidak mengurus socket yang sudah mati.
+       */
       if (!client.connected) return;
 
       if (role === 'scanner') {
         if (!DEVICE_ID.test(room)) throw new Error('room');
 
+        /* Scanner wajib punya hwId yang valid; tanpa itu koneksi ditolak. */
         const fp = this.devices.fingerprint(client.handshake.auth?.hwId);
         if (!fp) throw new Error('hwId');
 
         const label =
+          /*
+           * Label perangkat dibersihkan dari karakter aneh dan dibatasi 40 karakter sebelum disimpan/ditampilkan.
+           */
           String(client.handshake.auth?.label ?? '')
             .replace(/[^\w .-]/g, '')
             .slice(0, 40) || room;
@@ -132,6 +153,9 @@ export class StreamGateway
           return;
         }
 
+        /*
+         * Satu perangkat hanya boleh punya satu koneksi aktif: koneksi lama (room sama atau fingerprint sama) diputus setelah yang baru bergabung.
+         */
         const old = await this.server.in(`${room}:scanner`).fetchSockets();
         client.data = { role, room, label, fp };
         client.join([`${room}:scanner`, 'scanners']);
@@ -148,6 +172,9 @@ export class StreamGateway
         this.notifyDevicesChanged();
 
         const watchers = await this.server.in(`${room}:viewer`).fetchSockets();
+        /*
+         * Memberi tahu scanner yang baru tersambung tentang penonton yang sudah ada; frame hanya dikirim bila ada penonton.
+         */
         watchers.forEach((v) =>
           client.emit('viewer-joined', { viewerId: v.id }),
         );
@@ -167,6 +194,9 @@ export class StreamGateway
     }
   }
 
+  /*
+   * Scanner masuk dengan scannerKey, viewer dengan wsToken. Hasilnya adalah peran dan room awal ('*' = boleh menonton semua perangkat).
+   */
   private async authenticate(client: Socket): Promise<Claims> {
     const auth = client.handshake.auth ?? {};
 
@@ -259,6 +289,10 @@ export class StreamGateway
   }
 
   @SubscribeMessage('frame')
+  /*
+   * Hanya scanner yang boleh mengirim frame. Nilai balik { ok } dikirim sebagai acknowledgement; aplikasi memakainya untuk
+   * mengetahui kapan boleh mengirim frame berikutnya.
+   */
   onFrame(@ConnectedSocket() client: Socket, @MessageBody() frame: unknown) {
     const { role, room } = (client.data ?? {}) as Partial<Claims>;
     if (role !== 'scanner' || !room) return { ok: false };
@@ -279,6 +313,9 @@ export class StreamGateway
       return { ok: true };
     client.data.lastFrameAt = now;
 
+    /*
+     * `volatile`: frame boleh dibuang untuk penonton yang lambat sehingga tidak menumpuk dan menambah delay.
+     */
     this.server.to(`${room}:viewer`).volatile.emit('frame', room, frame);
     return { ok: true };
   }
@@ -292,12 +329,16 @@ export class StreamGateway
     }));
   }
 
+  /*
+   * IP asli diambil dari X-Forwarded-For (server berada di belakang proxy), lalu cadangan alamat koneksi langsung.
+   */
   private ipOf(client: Socket): string | null {
     const fwd = client.handshake.headers['x-forwarded-for'];
     const raw = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim();
     return (raw || client.handshake.address || '').slice(0, 64) || null;
   }
 
+  /* Daftar perangkat yang sedang ditonton oleh sebuah viewer, disimpan di data socket. */
   private watchSet(client: Socket): Set<string> {
     return (client.data.watching ??= new Set<string>());
   }
