@@ -1,3 +1,8 @@
+/*
+ * Logika dashboard admin: finalisasi tiket, daftar/pencarian tiket dengan
+ * paginasi, log scan, dan ganti password. Banyak bagiannya memvalidasi parameter
+ * query (yang selalu berupa string) sebelum dipakai.
+ */
 import { Injectable, Inject, Logger, HttpStatus } from '@nestjs/common';
 import type { Response, Request } from 'express';
 import {
@@ -28,9 +33,14 @@ import { Password } from '../../utils/Password';
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
+/* Jenis daftar tiket: sudah discan, belum discan, atau semuanya. */
 const TICKET_TYPES = ['SCANNED', 'NOT_SCANNED', 'TOTAL'] as const;
 type TicketType = (typeof TICKET_TYPES)[number];
 
+/*
+ * Kolom timestamp (mode string) dari PostgreSQL tidak memuat zona waktu dan dianggap UTC;
+ * diubah ke format ISO 8601 berakhiran "Z" agar klien menafsirkannya dengan benar.
+ */
 const toIso = (v: Date | string | null): string | null => {
   if (v === null) return null;
   if (v instanceof Date) return v.toISOString();
@@ -40,7 +50,9 @@ const toIso = (v: Date | string | null): string | null => {
 const thisYear = () => new Date().getFullYear();
 
 const MAX_QUERY_LENGTH = 100;
+/* Meng-escape karakter spesial LIKE (\\, %, _) supaya input pencarian dicocokkan apa adanya. */
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+/* Menyamakan penulisan kelas: "X-1", "x 1", dan "X_1" dianggap sama. */
 const normalizeClass = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '');
 
 @Injectable()
@@ -49,6 +61,7 @@ export class AdminService {
 
   constructor(@Inject(DB) private readonly db: Database) {}
 
+  /* Apakah tahun ini sudah difinalkan (tahun berjalan tercantum di config IS_FINAL). */
   private isFinal(cb: Callback<boolean>): void {
     toCallback(
       this.db
@@ -64,6 +77,10 @@ export class AdminService {
     );
   }
 
+  /*
+   * Memfinalkan tiket tahun ini dengan menambahkan tahun berjalan ke daftar IS_FINAL ("-" berarti belum pernah difinalkan).
+   * Setelah final, tiket tidak bisa dihapus/disinkronkan dan scan benar-benar dicatat.
+   */
   makeFinal(res: Response) {
     toCallback(
       this.db.select({ total: count() }).from(ticket),
@@ -132,6 +149,7 @@ export class AdminService {
     });
   }
 
+  /* Log scan terbaru lebih dulu, dengan paginasi (limit default 20, maksimal 100). */
   getLogs(res: Response, pageRaw?: string, limitRaw?: string) {
     const page = Math.max(1, Number.parseInt(pageRaw ?? '1', 10) || 1);
     const limit = Math.min(
@@ -184,6 +202,7 @@ export class AdminService {
     }
     if (
       year !== undefined &&
+      /* Rentang tahun yang diterima: 2026 (tahun pertama data) sampai tahun berjalan. */
       (!Number.isInteger(year) || year < 2026 || year > thisYear())
     ) {
       return bad('Tahun tidak valid');
@@ -195,6 +214,7 @@ export class AdminService {
       return bad(`Parameter limit harus 1-${MAX_LIMIT}`);
     }
 
+    /* Filter tahun dan urutan memakai waktu scan untuk SCANNED, dan waktu dibuat untuk jenis lain. */
     const dateCol = type === 'SCANNED' ? ticket.scannedAt : ticket.createdAt;
 
     const conditions: SQL[] = [];
@@ -205,6 +225,7 @@ export class AdminService {
     }
 
     if (year !== undefined) {
+      /* Batas tahun dihitung dalam zona WIB (+07:00), bukan UTC. */
       const from = new Date(`${year}-01-01T00:00:00+07:00`).toISOString();
       const to = new Date(`${year + 1}-01-01T00:00:00+07:00`).toISOString();
       conditions.push(
@@ -217,6 +238,9 @@ export class AdminService {
 
     this.isFinal((err, final) => {
       if (err || final === null) return this.fail(res, err);
+      /*
+       * Sebelum difinalkan, daftar SCANNED/NOT_SCANNED sengaja dikosongkan karena scan belum dicatat secara resmi.
+       */
       if (type !== 'TOTAL' && !final) {
         return Utils.response(res, HttpStatus.OK, true, null, null, {
           type,
@@ -264,6 +288,10 @@ export class AdminService {
     });
   }
 
+  /*
+   * Pencarian dua tahap: (1) jika kata kunci persis sama dengan sebuah nama kelas (setelah dinormalisasi), tampilkan
+   * semua tiket kelas itu sekaligus (mode CLASS); (2) selain itu cari sebagian pada nama, kelas, atau id (mode SEARCH).
+   */
   searchTickets(
     res: Response,
     qRaw?: string,
@@ -318,6 +346,7 @@ export class AdminService {
     const mapRows = (rows: (typeof ticket.$inferSelect)[]) =>
       rows.map((r) => ({ ...r, scannedAt: toIso(r.scannedAt) }));
 
+    /* Sisi database dinormalisasi dengan aturan yang sama seperti normalizeClass di atas. */
     const classCond = sql`regexp_replace(lower(${ticket.kelas}), '[[:space:]_-]+', '', 'g') = ${normalizeClass(q)}`;
 
     toCallback(
@@ -343,6 +372,7 @@ export class AdminService {
           });
         }
 
+        /* Cari sebagai substring, tanpa membedakan huruf besar/kecil (ilike). */
         const pattern = `%${escapeLike(q)}%`;
         const where = and(
           ...baseConds,
@@ -409,6 +439,7 @@ export class AdminService {
       }
 
       if (
+        /* Hanya admin dengan izin `change_password` yang boleh mengganti password. */
         !Utils.checkPermissions(
           logInfo['specific_permissions'],
           'change_password',
@@ -450,6 +481,9 @@ export class AdminService {
     });
   }
 
+  /*
+   * Mengambil username dan izin admin dari sesi di cookie; mengembalikan false jika belum login/sesi kedaluwarsa.
+   */
   private checkInfoLog(req: Request, callback: Callback<boolean | any>): void {
     const sessionId = Utils.getCookie(req, String(process.env['COOKIE_KEY']));
     if (!sessionId) return callback(null, false);

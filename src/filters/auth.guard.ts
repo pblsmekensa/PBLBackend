@@ -1,3 +1,7 @@
+/*
+ * Guard untuk endpoint khusus admin: memastikan permintaan membawa cookie sesi
+ * yang valid (ada di tabel Session dan belum kedaluwarsa).
+ */
 import {
   CanActivate,
   ExecutionContext,
@@ -33,6 +37,9 @@ export class AuthGuard implements CanActivate {
           and(
             eq(session.id, sessionId!),
             gt(session.expiredAt, new Date().toISOString()),
+            /*
+             * Hanya sesi bertipe login yang diterima; token websocket (key berbeda) tidak bisa dipakai untuk login.
+             */
             eq(session.key, String(process.env['COOKIE_KEY'])),
           ),
         )
@@ -41,6 +48,10 @@ export class AuthGuard implements CanActivate {
       if (!rows.length) this.reject();
       return true;
     } catch (err) {
+      /*
+       * Error 401 dilempar apa adanya; error lain (mis. database bermasalah) dicatat lalu tetap ditolak,
+       * sehingga akses tidak pernah terbuka karena kegagalan sistem.
+       */
       if (err instanceof UnauthorizedException) throw err;
       this.logger.error(err instanceof Error ? err.message : String(err));
       this.reject();

@@ -1,3 +1,7 @@
+/*
+ * Akses ke penyimpanan objek Cloudflare R2 (kompatibel S3) untuk dua kebutuhan:
+ * membuat link unduh APK dan mengambil file ikon.
+ */
 import { Injectable } from '@nestjs/common';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -28,7 +32,9 @@ export class BucketService {
 
   constructor() {
     this.s3 = new S3Client({
+      /* R2 tidak memakai region AWS; 'auto' adalah nilai yang dipakai Cloudflare. */
       region: 'auto',
+      /* Endpoint R2 spesifik per akun Cloudflare. */
       endpoint: `https://${process.env['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com`,
       credentials: {
         accessKeyId: process.env['R2_ACCESS_KEY_ID']!,
@@ -46,10 +52,12 @@ export class BucketService {
       Bucket: this.bucket,
       Key: opts.key,
       ResponseContentType: opts.contentType,
+      /* Memaksa browser mengunduh file (bukan membukanya) dengan nama file sesuai key. */
       ResponseContentDisposition: `attachment; filename="${opts.key}"`,
     });
 
     toCallback(
+      /* URL hanya berlaku `expiresIn` detik, jadi link unduh tidak permanen. */
       getSignedUrl(this.s3, command, { expiresIn: opts.expiresIn }),
       cb,
     );
@@ -65,6 +73,9 @@ export class BucketService {
     );
 
     return {
+      /*
+       * Isi file dikembalikan sebagai stream agar bisa langsung di-pipe ke respons tanpa memuat seluruhnya ke memori.
+       */
       stream: res.Body as Readable,
       contentType: res.ContentType ?? 'application/octet-stream',
       contentLength: res.ContentLength,

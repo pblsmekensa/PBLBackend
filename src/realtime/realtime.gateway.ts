@@ -1,3 +1,8 @@
+/*
+ * Gateway socket.io untuk namespace /stats. Menerima koneksi aplikasi scanner
+ * (dengan scanner key) dan dashboard admin (dengan token websocket), lalu
+ * mengirim keadaan awal: status scanner, versi aplikasi, statistik tiket, dan sinyal refresh log.
+ */
 import {
   Logger,
   UnauthorizedException,
@@ -25,6 +30,7 @@ import { and, eq, gt } from 'drizzle-orm';
 @WebSocketGateway({
   namespace: 'stats',
   cors: {
+    /* Daftar origin yang diizinkan dibaca dari ALLOWED_ORIGINS (dipisah koma). */
     origin: (process.env.ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
   },
 })
@@ -44,6 +50,9 @@ export class RealtimeGateway
     private readonly devices: DevicesService,
   ) {}
 
+  /*
+   * Saat sebuah perangkat diblokir, socket miliknya (dicari lewat fingerprint) langsung diberi tahu lalu diputus.
+   */
   onModuleInit(): void {
     this.sub = this.devices.events$.subscribe((e) => {
       if (e.type !== 'blocked') return;
@@ -51,6 +60,7 @@ export class RealtimeGateway
         for (const s of sockets) {
           if (s.data?.fp !== e.id) continue;
           s.emit('blocked', {});
+          /* Jeda 100 ms memberi waktu event 'blocked' sampai ke klien sebelum koneksi ditutup. */
           setTimeout(() => s.disconnect(true), 100);
         }
       });
@@ -61,6 +71,7 @@ export class RealtimeGateway
     this.sub?.unsubscribe();
   }
 
+  /* Server socket diserahkan ke RealtimeService agar service itu bisa menyiarkan event. */
   afterInit(server: Server): void {
     this.realtime.bind(server);
   }
@@ -76,6 +87,10 @@ export class RealtimeGateway
     });
   }
 
+  /*
+   * Urutan: autentikasi -> cek blokir perangkat (jika ada hwId) -> kirim keadaan awal.
+   * Koneksi yang gagal otentikasi langsung diputus.
+   */
   async handleConnection(client: Socket): Promise<void> {
     console.log(
       '[ws] connection',
@@ -92,6 +107,7 @@ export class RealtimeGateway
           setTimeout(() => client.disconnect(true), 100);
           return;
         }
+        /* Fingerprint disimpan di socket agar nanti bisa dicocokkan saat perangkat diblokir. */
         client.data = { ...client.data, fp };
       }
       const [active, version, stats] = await Promise.all([
@@ -112,6 +128,9 @@ export class RealtimeGateway
     }
   }
 
+  /*
+   * Dua jalur masuk: scannerKey (aplikasi scanner) atau wsToken (dashboard admin yang sudah login).
+   */
   private async authenticate(client: Socket): Promise<void> {
     const auth = client.handshake.auth ?? {};
 
@@ -154,6 +173,7 @@ export class RealtimeGateway
     });
   }
 
+  /* Perbandingan key dalam waktu konstan (lihat ScannerKeyGuard). */
   private assertKey(key: any): void {
     const expected = process.env['SCANNER_KEY'] ?? '';
     if (typeof key !== 'string') this.reject();

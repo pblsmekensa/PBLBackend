@@ -1,3 +1,7 @@
+/*
+ * Endpoint /admin untuk dashboard: finalisasi tiket, info status final, log scan,
+ * daftar dan pencarian tiket, serta ganti password.
+ */
 import {
   Controller,
   Get,
@@ -22,6 +26,9 @@ export class AdminController {
     return this.adminService.makeFinal(res);
   }
 
+  /*
+   * Sengaja tanpa guard: hanya mengembalikan status final (isFinal) dan tidak berisi data sensitif.
+   */
   @Get('getInfo')
   getInfo(@Res() res: Response): void {
     return this.adminService.getInfo(res);
@@ -62,6 +69,7 @@ export class AdminController {
     return this.adminService.searchTickets(res, q, type, year, page, limit);
   }
 
+  /* Tanpa AuthGuard karena service sendiri memeriksa sesi dan izin `change_password`. */
   @Post('changePassword')
   changePassword(
     @Req() req: Request,

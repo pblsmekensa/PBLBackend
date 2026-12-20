@@ -1,3 +1,6 @@
+/*
+ * Endpoint /auth: cek status login, login, logout, dan meminta akses websocket untuk dashboard.
+ */
 import {
   Controller,
   Res,
@@ -34,6 +37,9 @@ export class AuthController {
     return this.authService.signOut(res, req);
   }
 
+  /*
+   * Meminta token websocket (cookie COOKIE_WS) yang dipakai dashboard admin untuk terhubung ke socket.
+   */
   @Post('requestConnect')
   @UseGuards(AuthGuard)
   requestConnect(@Req() req: Request, @Res() res: Response): void {

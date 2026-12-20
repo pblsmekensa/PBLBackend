@@ -1,3 +1,7 @@
+/*
+ * Guard gabungan: request lolos jika membawa scanner key yang valid ATAU sesi login admin.
+ * Dipakai untuk endpoint yang dipanggil oleh aplikasi scanner maupun dashboard admin.
+ */
 import {
   CanActivate,
   ExecutionContext,
@@ -17,6 +21,10 @@ export class AuthOrScannerKeyGuard implements CanActivate {
   constructor(private readonly moduleRef: ModuleRef) {}
 
   private async getGuards(): Promise<CanActivate[]> {
+    /*
+     * Guard dibuat sekali secara lazy lewat ModuleRef (dependency-nya ikut di-inject), lalu disimpan.
+     * Urutan: scanner key dulu, baru sesi admin.
+     */
     this.guards ??= [
       await this.moduleRef.create(ScannerKeyGuard),
       await this.moduleRef.create(AuthGuard),
@@ -29,7 +37,9 @@ export class AuthOrScannerKeyGuard implements CanActivate {
       try {
         if (await guard.canActivate(ctx)) return true;
       } catch (e) {
+        /* Perangkat yang diblokir langsung ditolak; tidak boleh lolos lewat jalur guard lain. */
         if (e instanceof DeviceBlockedException) throw e;
+        /* Gagal otentikasi biasa (401/403): coba guard berikutnya. */
         if (e instanceof HttpException && [401, 403].includes(e.getStatus())) {
           continue;
         }

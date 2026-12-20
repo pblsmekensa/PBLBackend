@@ -1,3 +1,7 @@
+/*
+ * Endpoint /app: info versi terbaru (GET /app/version) dan link unduh APK (GET /app/download).
+ * Keduanya tanpa guard (publik), sehingga aplikasi dapat memeriksa versi dan mengunduh pembaruan.
+ */
 import { Controller, Get, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { AppsService } from './apps.service';

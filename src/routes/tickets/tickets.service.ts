@@ -1,3 +1,8 @@
+/*
+ * Inti logika tiket: memindai (scan) tiket, sinkronisasi data dari Google
+ * Spreadsheet, statistik, hapus tiket, status scanner, dan pembersihan log.
+ * Setiap perubahan data memberi tahu klien realtime lewat pg_notify / RealtimeService.
+ */
 import {
   HttpStatus,
   Inject,
@@ -24,12 +29,18 @@ import {
 type ScanLogResult = 'VALID' | 'ALREADY_SCANNED' | 'NOT_FOUND';
 type TicketFull = typeof ticket.$inferSelect;
 
+/* Kolom ringan yang dipakai untuk pencarian tiket. */
 const TICKET_COLS = { id: ticket.id, nama: ticket.nama, kelas: ticket.kelas };
+/* Pencarian nama secara sebagian (substring) baru dilakukan jika teks scan minimal 5 karakter. */
 const MIN_PARTIAL_LENGTH = 5;
+/* Sinkronisasi otomatis (bukan paksa) paling sering sekali per 30 detik. */
 const SYNC_COOLDOWN_MS = 30_000;
+/* Jumlah baris per batch saat upsert agar query tidak terlalu besar. */
 const CHUNK = 500;
+/* Catatan: meski bernama NOW_UTC, ekspresi ini menghasilkan waktu Asia/Jakarta (WIB) tanpa zona. */
 const NOW_UTC = sql`(now() at time zone 'Asia/Jakarta')`;
 
+/* Normalisasi untuk pencocokan nama: tanda baca jadi spasi, spasi berlebih dibuang, huruf besar. */
 const norm = (s: string) =>
   s
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -46,7 +57,13 @@ const toIso = (v: Date | string | null): string | null => {
 export class TicketsService implements OnApplicationBootstrap {
   private readonly logger = new Logger(TicketsService.name);
   private lastSync = 0;
+  /*
+   * Callback yang menunggu sinkronisasi yang sedang berjalan, agar tidak ada dua sinkronisasi bersamaan.
+   */
   private syncWaiters: Callback<SyncResult>[] | null = null;
+  /*
+   * Cache seluruh tiket (id, nama, kelas) untuk pencarian berdasarkan nama; allLoading menggabungkan pemuatan yang bersamaan.
+   */
   private allCache: { rows: TicketRow[]; at: number } | null = null;
   private allLoading: Callback<TicketRow[]>[] | null = null;
 
@@ -56,6 +73,7 @@ export class TicketsService implements OnApplicationBootstrap {
     private readonly realtime: RealtimeService,
   ) {}
 
+  /* Sinkronisasi pertama dari spreadsheet dilakukan otomatis saat aplikasi selesai start. */
   onApplicationBootstrap(): void {
     this.syncFromSheet(true, (err, r) => {
       if (err || !r) return this.logger.error(`Sync awal gagal: ${err}`);
@@ -79,6 +97,9 @@ export class TicketsService implements OnApplicationBootstrap {
     );
   }
 
+  /*
+   * Membalik nilai config boolean ('true'/'false') bernama `code` (mis. SCANNER_STATUS), lalu menyiarkan status baru ke semua klien.
+   */
   changeStatus(res: Response, code: string): void {
     if (!code) {
       return Utils.response(
@@ -121,6 +142,7 @@ export class TicketsService implements OnApplicationBootstrap {
 
   clearLog(res: Response): void {
     toCallback(
+      /* Mengosongkan seluruh log scan dan mengembalikan nomor urut id ke 1. */
       this.db.execute(sql`TRUNCATE TABLE "ScanLog" RESTART IDENTITY`),
       (err) => {
         if (err) return this.fail(res, err);
@@ -135,6 +157,9 @@ export class TicketsService implements OnApplicationBootstrap {
     this.allLoading = null;
   }
 
+  /*
+   * Mengembalikan semua tiket dari cache (berlaku 30 detik); jika kosong, dimuat dari database satu kali untuk semua pemanggil.
+   */
   private allTickets(cb: Callback<TicketRow[]>): void {
     const c = this.allCache;
     if (c && Date.now() - c.at < 30_000) return cb(null, c.rows);
@@ -172,6 +197,7 @@ export class TicketsService implements OnApplicationBootstrap {
     );
   }
 
+  /* Tiket hanya bisa dihapus jika tahun ini belum difinalkan dan tiketnya belum pernah discan. */
   deleteTicket(res: Response, id: string): void {
     if (!id) {
       return Utils.response(
@@ -256,6 +282,10 @@ export class TicketsService implements OnApplicationBootstrap {
     });
   }
 
+  /*
+   * Alur scan: cari tiket di database; jika tidak ketemu, sinkronkan dari spreadsheet (dengan cooldown) lalu cari lagi,
+   * sehingga tiket yang baru ditambahkan ke spreadsheet langsung bisa dipakai.
+   */
   scan(res: Response, rawCode: string): void {
     const code = rawCode.trim();
 
@@ -425,6 +455,9 @@ export class TicketsService implements OnApplicationBootstrap {
         kelas: r.current.kelas,
       };
 
+      /*
+       * Sebelum difinalkan scan hanya mengecek: tiket tidak ditandai terpakai dan tidak dicatat di log.
+       */
       if (!r.final && !r.current.scanned) {
         return Utils.response(res, HttpStatus.OK, true, 'Tiket Valid', null, {
           status: 'valid',
@@ -434,6 +467,9 @@ export class TicketsService implements OnApplicationBootstrap {
         });
       }
 
+      /*
+       * Berhasil menandai tiket (klaim sukses): beri tahu klien realtime agar statistik diperbarui.
+       */
       if (r.claimed) {
         void this.db.execute(sql`select pg_notify('ticket_changed', '')`);
         return Utils.response(res, HttpStatus.OK, true, 'Tiket Valid', null, {
@@ -458,6 +494,10 @@ export class TicketsService implements OnApplicationBootstrap {
     });
   }
 
+  /*
+   * Menerjemahkan teks scan menjadi tiket: (1) cocok persis dengan id; (2) kode berformat PBL-xxx yang tidak ada dianggap tidak ditemukan
+   * tanpa dicari sebagai nama; (3) selain itu dicocokkan berdasarkan nama.
+   */
   private resolve(code: string, cb: Callback<Resolution>): void {
     toCallback(
       this.db
@@ -482,6 +522,11 @@ export class TicketsService implements OnApplicationBootstrap {
     );
   }
 
+  /*
+   * Aturan pencocokan nama: nama tiket harus muncul sebagai kata utuh di teks scan; jika banyak yang cocok, ambil nama terpanjang;
+   * bila masih banyak, utamakan yang kelasnya juga disebut; bila tidak ada sama sekali dan teks cukup panjang, coba cocok sebagian.
+   * Satu hasil = ketemu, lebih dari satu = ambigu (maksimal 5 kandidat ditampilkan).
+   */
   private matchByName(q: string, rows: TicketRow[]): Resolution {
     const items = rows
       .map((r) => ({ r, n: norm(r.nama), k: norm(r.kelas) }))
@@ -514,6 +559,7 @@ export class TicketsService implements OnApplicationBootstrap {
     return { kind: 'none' };
   }
 
+  /* Mode pra-final: hanya membaca data tiket terbaru tanpa mengubah apa pun. */
   private peek(
     t: TicketRow,
     cb: Callback<{ claimed: boolean; final: boolean; current: TicketFull }>,
@@ -528,6 +574,11 @@ export class TicketsService implements OnApplicationBootstrap {
     );
   }
 
+  /*
+   * Mode final: penandaan dilakukan atomik dalam satu perintah SQL. UPDATE hanya mengenai tiket yang masih scanned=false,
+   * lalu hasilnya (VALID atau ALREADY_SCANNED) langsung dicatat ke ScanLog. Dengan begitu dua scanner yang memindai tiket yang sama
+   * secara bersamaan tidak mungkin sama-sama dianggap berhasil.
+   */
   private claim(
     t: TicketRow,
     code: string,
@@ -577,6 +628,9 @@ export class TicketsService implements OnApplicationBootstrap {
     toCallback(this.db.insert(scanLog).values({ code, ticketId, result }), cb);
   }
 
+  /*
+   * Sinkronisasi dari spreadsheet. `force` melewati cooldown; jika sinkronisasi sedang berjalan, pemanggil ikut menunggu hasilnya.
+   */
   syncFromSheet(force: boolean, cb: Callback<SyncResult>): void {
     if (this.syncWaiters) {
       this.syncWaiters.push(cb);
@@ -598,10 +652,14 @@ export class TicketsService implements OnApplicationBootstrap {
     this.sheets.fetchTickets((err: any, fetched: any) => {
       if (err || !fetched) return cb(err, null);
 
+      /* Menghilangkan id ganda di spreadsheet; baris terakhir yang dipakai. */
       const rows = [...new Map(fetched.map((r: any) => [r.id, r])).values()];
       this.countTickets((e1, before) => {
         if (e1 || before === null) return cb(e1, null);
 
+        /*
+         * ts-ignore dipakai karena `fetched` bertipe any sehingga tipe `rows` tidak cocok dengan TicketRow[].
+         */
         //@ts-ignore
         this.upsertChunks(rows, 0, (e2) => {
           if (e2) return cb(e2, null);
@@ -610,6 +668,7 @@ export class TicketsService implements OnApplicationBootstrap {
           this.countTickets((e3, after) => {
             if (e3 || after === null) return cb(e3, null);
             this.lastSync = Date.now();
+            /* Klien realtime hanya dikabari jika jumlah tiket benar-benar berubah. */
             if (after !== before)
               void this.db.execute(sql`select pg_notify('ticket_changed', '')`);
             return cb(null, { total: rows.length, created: after - before });
@@ -651,6 +710,9 @@ export class TicketsService implements OnApplicationBootstrap {
             kelas: sql`excluded."kelas"`,
             updatedAt: NOW_UTC,
           },
+          /*
+           * Baris hanya diperbarui jika nama atau kelas benar-benar berubah, sehingga updatedAt tidak ikut berubah tanpa alasan.
+           */
           setWhere: sql`${ticket.nama} is distinct from excluded."nama" or ${ticket.kelas} is distinct from excluded."kelas"`,
         }),
       (err) => {
