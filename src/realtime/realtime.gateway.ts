@@ -62,9 +62,11 @@ export class RealtimeGateway
       void this.server.fetchSockets().then((sockets) => {
         for (const s of sockets) {
           if (s.data?.fp !== e.id) continue;
-          s.emit('blocked', {});
-          /* Jeda 100 ms memberi waktu event 'blocked' sampai ke klien sebelum koneksi ditutup. */
-          setTimeout(() => s.disconnect(true), 100);
+          /* Alasan ikut dikirim agar aplikasi bisa membedakan "diblokir" dan "menunggu". */
+          this.devices.getBlock(e.id, (_, state) => {
+            s.emit('blocked', { reason: state?.reason ?? null });
+            setTimeout(() => s.disconnect(true), 100);
+          });
         }
       });
     });

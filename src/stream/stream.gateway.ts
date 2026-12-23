@@ -89,8 +89,11 @@ export class StreamGateway
     const sockets = await this.server.in('scanners').fetchSockets();
     for (const s of sockets) {
       if (s.data?.fp !== fp) continue;
-      s.emit('blocked', {});
-      setTimeout(() => s.disconnect(true), 100);
+      /* Alasan ikut dikirim agar aplikasi bisa membedakan "diblokir" dan "menunggu". */
+      this.devices.getBlock(fp, (_, state) => {
+        s.emit('blocked', { reason: state?.reason ?? null });
+        setTimeout(() => s.disconnect(true), 100);
+      });
     }
   }
 
