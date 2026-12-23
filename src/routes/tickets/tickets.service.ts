@@ -221,30 +221,55 @@ export class TicketsService implements OnApplicationBootstrap {
         );
       }
 
+      const deletable = and(eq(ticket.id, id), eq(ticket.scanned, false));
+      const notFound = () =>
+        Utils.response(
+          res,
+          HttpStatus.NOT_FOUND,
+          false,
+          'Tiket tidak ditemukan atau sudah terpindai',
+          'NOT_FOUND',
+        );
+
       toCallback(
-        this.db
-          .delete(ticket)
-          .where(and(eq(ticket.id, id), eq(ticket.scanned, false)))
-          .returning({ id: ticket.id }),
-        (err2, rows) => {
-          if (err2 || !rows) return this.fail(res, err2);
-          if (rows.length === 0) {
-            return Utils.response(
-              res,
-              HttpStatus.NOT_FOUND,
-              false,
-              'Tiket tidak ditemukan atau sudah terpindai',
-              'NOT_FOUND',
+        this.db.select({ id: ticket.id }).from(ticket).where(deletable),
+        (errFind, found) => {
+          if (errFind || !found) return this.fail(res, errFind);
+          if (found.length === 0) return notFound();
+
+          this.sheets.deleteTicket(id, (errSheet) => {
+            if (errSheet) {
+              this.logger.error(`Gagal menghapus di spreadsheet: ${errSheet}`);
+              return Utils.response(
+                res,
+                HttpStatus.BAD_GATEWAY,
+                false,
+                'Gagal menghapus data di spreadsheet',
+                'BAD_GATEWAY',
+              );
+            }
+
+            toCallback(
+              this.db
+                .delete(ticket)
+                .where(deletable)
+                .returning({ id: ticket.id }),
+              (err2, rows) => {
+                if (err2 || !rows) return this.fail(res, err2);
+                if (rows.length === 0) return notFound();
+                this.invalidateTickets();
+                void this.db.execute(
+                  sql`select pg_notify('ticket_changed', '')`,
+                );
+                return Utils.response(
+                  res,
+                  HttpStatus.OK,
+                  true,
+                  'Tiket berhasil dihapus',
+                );
+              },
             );
-          }
-          this.invalidateTickets();
-          void this.db.execute(sql`select pg_notify('ticket_changed', '')`);
-          return Utils.response(
-            res,
-            HttpStatus.OK,
-            true,
-            'Tiket berhasil dihapus',
-          );
+          });
         },
       );
     });

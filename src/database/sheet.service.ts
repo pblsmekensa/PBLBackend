@@ -22,6 +22,8 @@ const normalizeKey = (raw: string): string =>
 export class SheetsService {
   private readonly auth: JWT;
   private readonly url: string;
+  private readonly baseUrl: string;
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor() {
     const key = normalizeKey(String(process.env['GOOGLE_PRIVATE_KEY']));
@@ -37,15 +39,16 @@ export class SheetsService {
     this.auth = new JWT({
       email: process.env['GOOGLE_CLIENT_EMAIL']!,
       key,
-      /* Izin read-only: aplikasi tidak bisa mengubah spreadsheet. */
-      scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
+      scopes: ['https://www.googleapis.com/auth/spreadsheets'],
     });
 
     const sheetId = encodeURIComponent(process.env['SHEET_ID']!);
     const range = encodeURIComponent(process.env['SHEET_RANGE']!);
-    this.url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}`;
+    this.baseUrl = `${process.env['SHEET_BASEURL']!}/${sheetId}`;
+    this.url = `${this.baseUrl}/values/${range}`;
   }
 
+  /* metode untuk mendapatkan semua data tiket */
   fetchTickets(cb: Callback<SheetTicket[]>): void {
     toCallback(
       this.auth
@@ -63,5 +66,56 @@ export class SheetsService {
         ),
       cb,
     );
+  }
+
+  /* metode untuk hapus tiket */
+  deleteTicket(id: string, cb: Callback<number>): void {
+    const job = this.queue.then(() => this.removeRows(id));
+    this.queue = job.catch(() => undefined);
+    toCallback(job, cb);
+  }
+
+  private async removeRows(id: string): Promise<number> {
+    const { data } = await this.auth.request<{
+      range: string;
+      values?: unknown[][];
+    }>({ url: this.url });
+
+    const [, rawTitle, rawStart] = /^(.*)!\$?[A-Z]*\$?(\d*)/.exec(data.range)!;
+    const title = rawTitle.replace(/^'|'$/g, '').replace(/''/g, "'");
+    const first = Number(rawStart || 1) - 1;
+
+    const indexes = (data.values ?? [])
+      .map((r, i) => (String(r[0] ?? '').trim() === id ? first + i : -1))
+      .filter((i) => i >= 0)
+      .reverse(); // hapus dari bawah agar indeks tidak bergeser
+    if (indexes.length === 0) return 0;
+
+    const meta = await this.auth.request<{
+      sheets: { properties: { sheetId: number; title: string } }[];
+    }>({ url: `${this.baseUrl}?fields=sheets.properties(sheetId,title)` });
+    const tab = meta.data.sheets.find((s) => s.properties.title === title);
+    if (!tab) throw new Error(`Tab spreadsheet tidak ditemukan: ${title}`);
+
+    await this.auth.request({
+      url: `${this.baseUrl}:batchUpdate`,
+      method: 'POST',
+      data: {
+        requests: indexes.map((i) => ({
+          /* Hanya sel kolom A-C yang dihapus; sel di bawahnya naik */
+          deleteRange: {
+            range: {
+              sheetId: tab.properties.sheetId,
+              startRowIndex: i,
+              endRowIndex: i + 1,
+              startColumnIndex: 0, // A
+              endColumnIndex: 4, // sampai D (eksklusif)
+            },
+            shiftDimension: 'ROWS',
+          },
+        })),
+      },
+    });
+    return indexes.length;
   }
 }
