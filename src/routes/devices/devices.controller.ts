@@ -31,6 +31,12 @@ export class DevicesController {
     return this.devicesService.approveDevice(res, id);
   }
 
+  @Post('revoke')
+  @UseGuards(AuthGuard)
+  revoke(@Res() res: Response, @Body('id') id: unknown): void {
+    return this.devicesService.revokeDevice(res, id);
+  }
+
   @Post('block')
   @UseGuards(AuthGuard)
   block(

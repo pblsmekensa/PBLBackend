@@ -285,6 +285,33 @@ export class DevicesService {
     );
   }
 
+  /* Cabut persetujuan: event 'blocked' memutus socket perangkat saat itu juga. */
+  revoke(fp: string, cb: Callback<boolean>): void {
+    toCallback(
+      this.db
+        .update(device)
+        .set({ approved: false })
+        .where(and(eq(device.id, fp), eq(device.approved, true)))
+        .returning({ id: device.id }),
+      (err, rows) => {
+        if (err || !rows) return cb(err, null);
+        if (!rows.length) return cb(null, false);
+        this.changes.next({ type: 'blocked', id: fp });
+        return cb(null, true);
+      },
+    );
+  }
+
+  revokeDevice(res: Response, id: unknown): void {
+    if (!this.isFingerprint(id)) return this.badId(res);
+
+    this.revoke(id, (err, ok) => {
+      if (err) return this.fail(res, err);
+      if (!ok) return this.notFound(res);
+      return Utils.response(res, HttpStatus.OK, true, 'Persetujuan dicabut');
+    });
+  }
+
   approveDevice(res: Response, id: unknown): void {
     if (!this.isFingerprint(id)) return this.badId(res);
 
