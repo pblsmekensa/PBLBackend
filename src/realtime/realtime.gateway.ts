@@ -81,11 +81,17 @@ export class RealtimeGateway
 
   private getBlockState(
     fp: string,
+    client: Socket,
   ): Promise<{ blocked: boolean; reason: string | null }> {
     return new Promise((resolve, reject) => {
       this.devices.getBlock(fp, (err, state) => {
         if (err || !state) return reject(new Error(err ?? 'getBlock failed'));
         return resolve(state);
+      }, {
+        appVersion: client.handshake.auth?.['appVersion'],
+        ip:
+          client.handshake.headers['x-forwarded-for'] ||
+          client.handshake.address,
       });
     });
   }
@@ -107,7 +113,7 @@ export class RealtimeGateway
         throw new Error('hwId');
       }
       if (fp) {
-        const { blocked, reason } = await this.getBlockState(fp);
+        const { blocked, reason } = await this.getBlockState(fp, client);
         if (blocked) {
           client.emit('blocked', { reason });
           setTimeout(() => client.disconnect(true), 100);

@@ -43,13 +43,16 @@ export class ScannerKeyGuard implements CanActivate {
   /*
    * Membungkus callback DevicesService.assertAllowed menjadi Promise; menolak (reject) jika perangkat diblokir.
    */
-  private assertDevice(header: unknown): Promise<void> {
+  private assertDevice(
+    headers: Record<string, unknown>,
+    ip: unknown,
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.devices.assertAllowed(header, (err, blocked) => {
+      this.devices.assertAllowed(headers['x-device-id'], (err, blocked) => {
         if (err) return reject(new Error(err));
         if (blocked) return reject(blocked);
         return resolve();
-      });
+      }, { appVersion: headers['x-app-version'], ip: headers['x-forwarded-for'] || ip });
     });
   }
 
@@ -76,7 +79,7 @@ export class ScannerKeyGuard implements CanActivate {
     /* Request dari spreadsheet dilewati utk cek blokir. */
     /* Ditentukan dari key yang dipakai, bukan dari header versi yang bisa diisi sembarang. */
     if (useScanner) {
-      await this.assertDevice(req.headers['x-device-id']);
+      await this.assertDevice(req.headers, req.ip);
     }
     return true;
   }

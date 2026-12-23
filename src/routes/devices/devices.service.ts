@@ -32,6 +32,20 @@ export type DeviceMeta = {
   appVersion: string | null;
   ip: string | null;
 };
+export type SeenMeta = { appVersion?: unknown; ip?: unknown };
+
+/* Hanya kolom yang ada nilainya, supaya data lama tidak tertimpa null. */
+function seen(meta: SeenMeta) {
+  const clean = (v: unknown, max: number) =>
+    (Array.isArray(v) ? String(v[0]) : typeof v === 'string' ? v : '')
+      .split(',')[0]
+      .trim()
+      .slice(0, max);
+  const appVersion = clean(meta.appVersion, 20);
+  const lastIp = clean(meta.ip, 64);
+  return { ...(appVersion && { appVersion }), ...(lastIp && { lastIp }) };
+}
+
 type BlockState = { blocked: boolean; reason: string | null };
 
 export const PENDING_PREFIX = 'Menunggu persetujuan admin';
@@ -115,7 +129,7 @@ export class DevicesService {
     );
   }
 
-  getBlock(fp: string, cb: Callback<BlockState>): void {
+  getBlock(fp: string, cb: Callback<BlockState>, meta: SeenMeta = {}): void {
     const select = () =>
       this.db
         .select({
@@ -129,7 +143,14 @@ export class DevicesService {
 
     /* Mode persetujuan: perangkat baru dicatat dulu agar muncul di dashboard. */
     const query = approvalRequired()
-      ? this.db.insert(device).values({ id: fp }).onConflictDoNothing().then(select)
+      ? this.db
+          .insert(device)
+          .values({ id: fp, ...seen(meta) })
+          .onConflictDoUpdate({
+            target: device.id,
+            set: { ...seen(meta), lastSeenAt: sql`now()` },
+          })
+          .then(select)
       : select();
 
     toCallback(query, (err, rows) => {
@@ -146,6 +167,7 @@ export class DevicesService {
   assertAllowed(
     header: unknown,
     cb: Callback<DeviceBlockedException | null>,
+    meta: SeenMeta = {},
   ): void {
     const raw = Array.isArray(header) ? header[0] : header;
     const fp = this.fingerprint(raw);
@@ -166,7 +188,7 @@ export class DevicesService {
         return cb(null, new DeviceBlockedException(state.reason));
       }
       return cb(null, null);
-    });
+    }, meta);
   }
 
   list(cb: Callback<DeviceRow[]>): void {
