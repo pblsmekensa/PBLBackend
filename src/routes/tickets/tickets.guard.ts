@@ -55,25 +55,26 @@ export class ScannerKeyGuard implements CanActivate {
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest();
-    const key = req.headers['x-scanner-key'];
-    const expected = process.env['SCANNER_KEY']!;
+    const scannerKey = req.headers['x-scanner-key'];
+    const ssKey = req.headers['x-sheet-key'];
 
-    if (typeof key !== 'string')
-      throw new UnauthorizedException('Scanner key tidak valid');
+    // Pakai scanner key kalau ada, kalau tidak pakai SS key
+    const useScanner = typeof scannerKey === 'string' && scannerKey.length > 0;
+    const key = useScanner ? scannerKey : ssKey;
+    const expected = process.env[useScanner ? 'SCANNER_KEY' : 'SHEET_KEY'];
+
+    if (typeof key !== 'string' || !expected)
+      throw new UnauthorizedException('Key tidak valid');
 
     const a = Buffer.from(key);
     const b = Buffer.from(expected);
-    /*
-     * timingSafeEqual membandingkan dalam waktu konstan agar key tidak bisa ditebak lewat selisih waktu respons.
-     * Panjang dicek dulu karena timingSafeEqual melempar error bila panjangnya berbeda.
-     */
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
-      throw new UnauthorizedException('Scanner key tidak valid');
-    }
+    /* Panjang dicek dulu karena timingSafeEqual melempar error bila panjangnya berbeda. */
+    if (a.length !== b.length || !timingSafeEqual(a, b))
+      throw new UnauthorizedException('Key tidak valid');
 
     await this.checkVersion(req.headers['x-app-version']);
-    /* Request dari spreadsheet (versi "-1") tidak punya ID perangkat, jadi cek blokir dilewati. */
-    if (req.headers['x-app-version'] !== '-1') {
+    /* Request dari spreadsheet dilewati utk cek blokir. */
+    if (req.headers['x-app-version'] !== String(process.env['SHEET_VER'])) {
       await this.assertDevice(req.headers['x-device-id']);
     }
     return true;

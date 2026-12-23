@@ -29,6 +29,7 @@ async function bootstrap() {
       'X-Scanner-Key',
       'X-App-Version',
       'X-Device-Id',
+      'X-Sheet-Key',
     ],
     // hanya izinkan 2 method untuk pass
     methods: ['GET', 'POST'],
