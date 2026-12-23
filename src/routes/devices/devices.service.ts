@@ -34,6 +34,24 @@ export type DeviceMeta = {
 };
 type BlockState = { blocked: boolean; reason: string | null };
 
+export const PENDING_PREFIX = 'Menunggu persetujuan admin';
+export const approvalRequired = () => process.env['REQUIRE_APPROVAL'] === 'true';
+
+/*
+ * Perangkat ditolak bila diblokir, atau (mode persetujuan) belum disetujui.
+ */
+function stateOf(
+  fp: string,
+  row?: { blocked: boolean; approved: boolean; reason: string | null },
+): BlockState {
+  if (row?.blocked) return { blocked: true, reason: row.reason };
+  if (approvalRequired() && !row?.approved) {
+    const code = fp.slice(0, 8).toUpperCase();
+    return { blocked: true, reason: `${PENDING_PREFIX}. Kode perangkat: ${code}` };
+  }
+  return { blocked: false, reason: null };
+}
+
 @Injectable()
 export class DevicesService {
   private readonly changes = new Subject<DeviceEvent>();
@@ -84,34 +102,40 @@ export class DevicesService {
             lastSeenAt: sql`now()`,
           },
         })
-        .returning({ blocked: device.blocked, reason: device.blockReason }),
+        .returning({
+          blocked: device.blocked,
+          approved: device.approved,
+          reason: device.blockReason,
+        }),
       (err, rows) => {
         if (err || !rows) return cb(err, null);
         const row = rows[0];
-        return cb(null, {
-          blocked: row?.blocked ?? false,
-          reason: row?.reason ?? null,
-        });
+        return cb(null, stateOf(fp, row));
       },
     );
   }
 
   getBlock(fp: string, cb: Callback<BlockState>): void {
-    toCallback(
+    const select = () =>
       this.db
-        .select({ blocked: device.blocked, reason: device.blockReason })
+        .select({
+          blocked: device.blocked,
+          approved: device.approved,
+          reason: device.blockReason,
+        })
         .from(device)
         .where(eq(device.id, fp))
-        .limit(1),
-      (err, rows) => {
-        if (err || !rows) return cb(err, null);
-        const row = rows[0];
-        return cb(null, {
-          blocked: row?.blocked ?? false,
-          reason: row?.reason ?? null,
-        });
-      },
-    );
+        .limit(1);
+
+    /* Mode persetujuan: perangkat baru dicatat dulu agar muncul di dashboard. */
+    const query = approvalRequired()
+      ? this.db.insert(device).values({ id: fp }).onConflictDoNothing().then(select)
+      : select();
+
+    toCallback(query, (err, rows) => {
+      if (err || !rows) return cb(err, null);
+      return cb(null, stateOf(fp, rows[0]));
+    });
   }
 
   /*
@@ -127,7 +151,7 @@ export class DevicesService {
     const fp = this.fingerprint(raw);
 
     if (!fp) {
-      if (process.env['REQUIRE_DEVICE_ID'] === 'true') {
+      if (process.env['REQUIRE_DEVICE_ID'] === 'true' || approvalRequired()) {
         return cb(
           null,
           new DeviceBlockedException('identitas perangkat tidak valid'),
@@ -155,6 +179,7 @@ export class DevicesService {
           lastIp: device.lastIp,
           firstSeenAt: device.firstSeenAt,
           lastSeenAt: device.lastSeenAt,
+          approved: device.approved,
           blocked: device.blocked,
           blockedAt: device.blockedAt,
           blockedBy: device.blockedBy,
@@ -220,6 +245,32 @@ export class DevicesService {
         return cb(null, true);
       },
     );
+  }
+
+  approve(fp: string, cb: Callback<boolean>): void {
+    toCallback(
+      this.db
+        .update(device)
+        .set({ approved: true })
+        .where(and(eq(device.id, fp), eq(device.approved, false)))
+        .returning({ id: device.id }),
+      (err, rows) => {
+        if (err || !rows) return cb(err, null);
+        if (!rows.length) return cb(null, false);
+        this.changes.next({ type: 'unblocked', id: fp });
+        return cb(null, true);
+      },
+    );
+  }
+
+  approveDevice(res: Response, id: unknown): void {
+    if (!this.isFingerprint(id)) return this.badId(res);
+
+    this.approve(id, (err, ok) => {
+      if (err) return this.fail(res, err);
+      if (!ok) return this.notFound(res);
+      return Utils.response(res, HttpStatus.OK, true, 'Perangkat disetujui');
+    });
   }
 
   /*

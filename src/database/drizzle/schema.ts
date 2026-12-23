@@ -120,6 +120,7 @@ export const device = pgTable(
     lastSeenAt: timestamp('lastSeenAt', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    approved: boolean('approved').notNull().default(false),
     blocked: boolean('blocked').notNull().default(false),
     blockedAt: timestamp('blockedAt', { withTimezone: true }),
     blockedBy: text('blockedBy'),

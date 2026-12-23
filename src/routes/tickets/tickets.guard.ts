@@ -74,7 +74,8 @@ export class ScannerKeyGuard implements CanActivate {
 
     await this.checkVersion(req.headers['x-app-version']);
     /* Request dari spreadsheet dilewati utk cek blokir. */
-    if (req.headers['x-app-version'] !== String(process.env['SHEET_VER'])) {
+    /* Ditentukan dari key yang dipakai, bukan dari header versi yang bisa diisi sembarang. */
+    if (useScanner) {
       await this.assertDevice(req.headers['x-device-id']);
     }
     return true;

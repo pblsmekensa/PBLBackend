@@ -12,7 +12,10 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import type { Subscription } from 'rxjs';
-import { DevicesService } from '../routes/devices/devices.service';
+import {
+  approvalRequired,
+  DevicesService,
+} from '../routes/devices/devices.service';
 import {
   OnGatewayConnection,
   OnGatewayInit,
@@ -100,6 +103,9 @@ export class RealtimeGateway
     try {
       await this.authenticate(client);
       const fp = this.devices.fingerprint(client.handshake.auth?.['hwId']);
+      if (!fp && client.handshake.auth?.['scannerKey'] && approvalRequired()) {
+        throw new Error('hwId');
+      }
       if (fp) {
         const { blocked, reason } = await this.getBlockState(fp);
         if (blocked) {

@@ -25,6 +25,12 @@ export class DevicesController {
     return this.devicesService.listDevices(res);
   }
 
+  @Post('approve')
+  @UseGuards(AuthGuard)
+  approve(@Res() res: Response, @Body('id') id: unknown): void {
+    return this.devicesService.approveDevice(res, id);
+  }
+
   @Post('block')
   @UseGuards(AuthGuard)
   block(
