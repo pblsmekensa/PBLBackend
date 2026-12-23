@@ -16,7 +16,7 @@ export const databaseProviders = [
     provide: PG_POOL,
     useFactory: () => {
       const pool = new Pool({
-        connectionString: process.env.DATABASE_URL,
+        connectionString: process.env['DATABASE_URL']!,
         /* Maksimal 10 koneksi bersamaan. */
         max: 10,
         idleTimeoutMillis: 30_000,
