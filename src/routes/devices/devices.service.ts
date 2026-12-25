@@ -49,7 +49,8 @@ function seen(meta: SeenMeta) {
 type BlockState = { blocked: boolean; reason: string | null };
 
 export const PENDING_PREFIX = 'Menunggu persetujuan admin';
-export const approvalRequired = () => process.env['REQUIRE_APPROVAL'] === 'true';
+export const approvalRequired = () =>
+  process.env['REQUIRE_APPROVAL'] === 'true';
 
 /*
  * Perangkat ditolak bila diblokir, atau (mode persetujuan) belum disetujui.
@@ -61,7 +62,10 @@ function stateOf(
   if (row?.blocked) return { blocked: true, reason: row.reason };
   if (approvalRequired() && !row?.approved) {
     const code = fp.slice(0, 8).toUpperCase();
-    return { blocked: true, reason: `${PENDING_PREFIX}. Kode perangkat: ${code}` };
+    return {
+      blocked: true,
+      reason: `${PENDING_PREFIX}. Kode perangkat: ${code}`,
+    };
   }
   return { blocked: false, reason: null };
 }
@@ -90,6 +94,24 @@ export class DevicesService {
 
   isFingerprint(v: unknown): v is string {
     return typeof v === 'string' && FINGERPRINT.test(v);
+  }
+
+  /* Menghapus semua perangkat sekaligus mencabut aksesnya */
+  flushDevice(res: Response) {
+    toCallback(
+      this.db.delete(device).returning({ id: device.id }),
+      (err, rows) => {
+        if (err || !rows) return this.fail(res, err);
+        /* Event 'blocked' membuat gateway memutus socket perangkat saat itu juga. */
+        rows.forEach(({ id }) => this.changes.next({ type: 'blocked', id }));
+        return Utils.response(
+          res,
+          HttpStatus.OK,
+          true,
+          'Semua perangkat terhubung dihapus',
+        );
+      },
+    );
   }
 
   /*
@@ -182,13 +204,17 @@ export class DevicesService {
       return cb(null, null);
     }
 
-    this.getBlock(fp, (err, state) => {
-      if (err || !state) return cb(err, null);
-      if (state.blocked) {
-        return cb(null, new DeviceBlockedException(state.reason));
-      }
-      return cb(null, null);
-    }, meta);
+    this.getBlock(
+      fp,
+      (err, state) => {
+        if (err || !state) return cb(err, null);
+        if (state.blocked) {
+          return cb(null, new DeviceBlockedException(state.reason));
+        }
+        return cb(null, null);
+      },
+      meta,
+    );
   }
 
   list(cb: Callback<DeviceRow[]>): void {
