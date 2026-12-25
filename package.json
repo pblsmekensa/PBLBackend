@@ -62,7 +62,7 @@
     "class-validator": "^0.15.1",
     "drizzle-kit": "^0.31.11",
     "jest": "^30.0.0",
-    "oxlint": "^1.58.0",
+    "oxlint": "^1.99.0",
     "oxlint-tsgolint": "^7.0.2001",
     "prettier": "^3.4.2",
     "source-map-support": "^0.5.21",
