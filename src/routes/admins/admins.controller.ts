@@ -20,6 +20,12 @@ import { AuthGuard } from '../../filters/auth.guard';
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
+  @Post('flushDevice')
+  @UseGuards(AuthGuard)
+  flushDevice(@Res() res: Response): void {
+    return this.adminService.flushDevice(res);
+  }
+
   @Post('makeFinal')
   @UseGuards(AuthGuard)
   makeFinal(@Res() res: Response): void {

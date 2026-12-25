@@ -77,6 +77,17 @@ export class AdminService {
     );
   }
 
+  /* Endpoint untuk menghapus daftar semua perangkat terhubung */
+  flushDevice(res: Response) {
+    toCallback(
+      this.db.execute(sql`TRUNCATE TABLE "Device" RESTART IDENTITY`),
+      (err) => {
+        if (err) return this.fail(res, err);
+        return Utils.response(res, HttpStatus.OK, true, 'Semua perangkat terhubung dihapus');
+      },
+    );
+  }
+
   /*
    * Memfinalkan tiket tahun ini dengan menambahkan tahun berjalan ke daftar IS_FINAL ("-" berarti belum pernah difinalkan).
    * Setelah final, tiket tidak bisa dihapus/disinkronkan dan scan benar-benar dicatat.
