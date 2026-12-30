@@ -9,6 +9,7 @@ import {
   Req,
   Get,
   UseGuards,
+  Query,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import type { Response, Request } from 'express';
@@ -21,6 +22,11 @@ export class AuthController {
   @Get('isLoggedIn')
   isLoggedIn(@Req() req: Request, @Res() res: Response): void {
     return this.authService.isLoggedIn(req, res);
+  }
+
+  @Get('checkUser')
+  checkUser(@Res() res: Response, @Query('username') username: string): void {
+    return this.authService.checkUser(res, username);
   }
 
   @Post('signIn')

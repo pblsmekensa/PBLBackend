@@ -49,13 +49,39 @@ export class AuthService {
     });
   }
 
-  signIn(res: Response, username: string, pwd: string) {
-    if (!pwd) {
+  checkUser(res: Response, username: string) {
+    if (!username) {
       return Utils.response(
         res,
         HttpStatus.BAD_REQUEST,
         false,
-        'Parameter pwd wajib diisi',
+        'Parameter username wajib diisi',
+        'BAD_REQUEST',
+      );
+    }
+
+    toCallback(
+      this.db
+        .select({ username: user.username })
+        .from(user)
+        .where(eq(user.username, username))
+        .limit(1),
+      (err, rows) => {
+        if (err) return this.fail(res, err);
+        return Utils.response(res, HttpStatus.OK, true, 'Success!', null, {
+          exists: !!rows?.length,
+        });
+      },
+    );
+  }
+
+  signIn(res: Response, username: string, pwd: string) {
+    if (!username || !pwd) {
+      return Utils.response(
+        res,
+        HttpStatus.BAD_REQUEST,
+        false,
+        'Parameter username dan pwd wajib diisi',
         'BAD_REQUEST',
       );
     }
@@ -66,7 +92,16 @@ export class AuthService {
         .from(user)
         .where(eq(user.username, username)),
       (err, rows) => {
-        if (err || !rows?.length) return this.fail(res, err);
+        if (err) return this.fail(res, err);
+        if (!rows?.length) {
+          return Utils.response(
+            res,
+            HttpStatus.NOT_FOUND,
+            false,
+            'User tidak ada',
+            'NOT_FOUND',
+          );
+        }
         Password.verify(String(rows[0].password), pwd, (err, verifyResult) => {
           if (!verifyResult) {
             return Utils.response(
@@ -87,6 +122,7 @@ export class AuthService {
             /* Sekalian membersihkan sesi yang sudah kedaluwarsa setiap ada login baru. */
             this.db.delete(session).where(lt(session.expiredAt, nowIso)),
             (err) => {
+              console.log('err2', err);
               if (err) return this.fail(res, err);
 
               toCallback(
@@ -98,6 +134,7 @@ export class AuthService {
                   username: rows[0].username,
                 }),
                 (err) => {
+                  console.log('err3', err);
                   if (err) return this.fail(res, err);
 
                   res.cookie(String(process.env['COOKIE_KEY']), logId, {
