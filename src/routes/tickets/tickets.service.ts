@@ -370,27 +370,30 @@ export class TicketsService implements OnApplicationBootstrap {
     const from = new Date(`${year}-01-01T00:00:00+07:00`).toISOString();
     const to = new Date(`${year + 1}-01-01T00:00:00+07:00`).toISOString();
 
+    /* Sama dengan daftar tiket: total dan belum dipindai memakai waktu dibuat, sudah dipindai memakai waktu scan. */
+    const createdInYear = sql`(${ticket.createdAt} >= ${from}::timestamp and ${ticket.createdAt} < ${to}::timestamp)`;
+
     toCallback(
       this.db
         .select({
-          total: count(),
+          total: count(sql`case when ${createdInYear} then 1 end`),
           scanned: count(
             sql`case when ${ticket.scanned} = true
                 and ${ticket.scannedAt} >= ${from}::timestamp
                 and ${ticket.scannedAt} < ${to}::timestamp
               then 1 end`,
           ),
+          notScanned: count(
+            sql`case when ${ticket.scanned} = false and ${createdInYear} then 1 end`,
+          ),
         })
         .from(ticket),
       (err, rows) => {
         if (err || !rows) return this.fail(res, err);
 
-        const { total, scanned } = rows[0];
         return Utils.response(res, HttpStatus.OK, true, null, null, {
           year,
-          total,
-          scanned,
-          notScanned: total - scanned,
+          ...rows[0],
         });
       },
     );

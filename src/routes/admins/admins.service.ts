@@ -61,8 +61,8 @@ export class AdminService {
 
   constructor(@Inject(DB) private readonly db: Database) {}
 
-  /* Apakah tahun ini sudah difinalkan (tahun berjalan tercantum di config IS_FINAL). */
-  private isFinal(cb: Callback<boolean>): void {
+  /* Apakah tahun yang diminta sudah difinalkan (tercantum di config IS_FINAL). */
+  private isFinal(year: number, cb: Callback<boolean>): void {
     toCallback(
       this.db
         .select({ value: config.value })
@@ -71,7 +71,7 @@ export class AdminService {
         .limit(1),
       (err, rows) => {
         if (err || !rows) return cb(err, null);
-        const isFinal = Utils.isFinalYear(rows[0].value, Utils.getThisYear());
+        const isFinal = Utils.isFinalYear(rows[0]?.value, year);
         return cb(null, isFinal);
       },
     );
@@ -227,12 +227,13 @@ export class AdminService {
 
     const where = conditions.length ? and(...conditions) : undefined;
 
-    this.isFinal((err, final) => {
+    this.isFinal(year ?? thisYear(), (err, final) => {
       if (err || final === null) return this.fail(res, err);
       /*
        * Sebelum difinalkan, daftar SCANNED/NOT_SCANNED sengaja dikosongkan karena scan belum dicatat secara resmi.
        */
-      if (type !== 'TOTAL' && !final) {
+      /* Semua tahun tidak dikunci: tahun yang belum final memang belum punya catatan scan resmi. */
+      if (type !== 'TOTAL' && year !== undefined && !final) {
         return Utils.response(res, HttpStatus.OK, true, null, null, {
           type,
           year: year ?? null,
