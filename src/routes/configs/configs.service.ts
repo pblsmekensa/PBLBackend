@@ -71,6 +71,55 @@ export class ConfigsService {
     );
   }
 
+  /* Pengaturan TicketCreatorMachine disimpan sebagai string JSON di TICM_CONFIG. */
+  getTicm(res: Response) {
+    toCallback(
+      this.db
+        .select({ value: config.value })
+        .from(config)
+        .where(eq(config.id, 'TICM_CONFIG'))
+        .limit(1),
+      (err, rows) => {
+        if (err || !rows) return this.fail(res, err);
+        let settings: unknown = null;
+        try {
+          if (rows.length) settings = JSON.parse(rows[0].value);
+        } catch {
+          this.logger.warn('TICM_CONFIG bukan JSON yang valid');
+        }
+        return Utils.response(res, HttpStatus.OK, true, 'Success!', null, {
+          settings,
+        });
+      },
+    );
+  }
+
+  setTicm(res: Response, settings: unknown) {
+    const valid =
+      !!settings && typeof settings === 'object' && !Array.isArray(settings);
+    const value = valid ? JSON.stringify(settings) : '';
+    if (!valid || value.length > 5000) {
+      return Utils.response(
+        res,
+        HttpStatus.BAD_REQUEST,
+        false,
+        'Pengaturan tidak valid',
+        'BAD_REQUEST',
+      );
+    }
+
+    toCallback(
+      this.db
+        .insert(config)
+        .values({ id: 'TICM_CONFIG', value })
+        .onConflictDoUpdate({ target: config.id, set: { value } }),
+      (err) => {
+        if (err) return this.fail(res, err);
+        return Utils.response(res, HttpStatus.OK, true, 'Success!');
+      },
+    );
+  }
+
   private fail(res: Response, error: string | null): void {
     this.logger.error(error ?? 'Unknown error');
     return Utils.response(

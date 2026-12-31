@@ -75,13 +75,22 @@ export class AuthService {
     );
   }
 
-  signIn(res: Response, username: string, pwd: string) {
+  signIn(res: Response, username: string, pwd: string, origin: string | null) {
     if (!username || !pwd) {
       return Utils.response(
         res,
         HttpStatus.BAD_REQUEST,
         false,
         'Parameter username dan pwd wajib diisi',
+        'BAD_REQUEST',
+      );
+    }
+    if (origin && !/(dash|ticm)/i.exec(String(origin))) {
+      return Utils.response(
+        res,
+        HttpStatus.BAD_REQUEST,
+        false,
+        'Invalid value untuk parameter origin',
         'BAD_REQUEST',
       );
     }
@@ -122,22 +131,24 @@ export class AuthService {
             /* Sekalian membersihkan sesi yang sudah kedaluwarsa setiap ada login baru. */
             this.db.delete(session).where(lt(session.expiredAt, nowIso)),
             (err) => {
-              console.log('err2', err);
               if (err) return this.fail(res, err);
 
+              const getKey =
+                String(origin) === 'ticm'
+                  ? process.env['COOKIE_KEY_TICM']
+                  : process.env['COOKIE_KEY'];
               toCallback(
                 this.db.insert(session).values({
                   id: logId,
                   loginAt: nowIso,
                   expiredAt: new Date(now + maxAge).toISOString(),
-                  key: String(process.env['COOKIE_KEY']),
+                  key: String(getKey),
                   username: rows[0].username,
                 }),
                 (err) => {
-                  console.log('err3', err);
                   if (err) return this.fail(res, err);
 
-                  res.cookie(String(process.env['COOKIE_KEY']), logId, {
+                  res.cookie(String(getKey), logId, {
                     /*
                      * Atribut domain (COOKIE_DOMAIN) hanya dipasang di luar mode dev (parameter kedua).
                      */
