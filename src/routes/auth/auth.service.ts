@@ -90,12 +90,12 @@ export class AuthService {
         'BAD_REQUEST',
       );
     }
-    if (origin && !/(dash|ticm)/i.exec(String(origin))) {
+    if (app && !/(dash|ticm)/i.exec(String(app))) {
       return Utils.response(
         res,
         HttpStatus.BAD_REQUEST,
         false,
-        'Invalid value untuk parameter origin',
+        'Invalid value untuk parameter app',
         'BAD_REQUEST',
       );
     }
@@ -138,10 +138,6 @@ export class AuthService {
             (err) => {
               if (err) return this.fail(res, err);
 
-              const getKey =
-                String(origin) === 'ticm'
-                  ? process.env['COOKIE_KEY_TICM']
-                  : process.env['COOKIE_KEY'];
               toCallback(
                 this.db.insert(session).values({
                   id: logId,
@@ -153,7 +149,7 @@ export class AuthService {
                 (err) => {
                   if (err) return this.fail(res, err);
 
-                  res.cookie(String(getKey), logId, {
+                  res.cookie(cookieKey, logId, {
                     /*
                      * Atribut domain (COOKIE_DOMAIN) hanya dipasang di luar mode dev (parameter kedua).
                      */

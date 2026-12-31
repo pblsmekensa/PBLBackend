@@ -4,7 +4,7 @@
  */
 import { Injectable, Inject, HttpStatus, Logger } from '@nestjs/common';
 import type { Response } from 'express';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { DB } from '../../database/database.provider';
 import type { Database } from '../../database/database.provider';
 import { config } from '../../database/drizzle/schema';
@@ -116,6 +116,27 @@ export class ConfigsService {
       (err) => {
         if (err) return this.fail(res, err);
         return Utils.response(res, HttpStatus.OK, true, 'Success!');
+      },
+    );
+  }
+
+  getInfo(res: Response) {
+    toCallback(
+      this.db
+        .select({ id: config.id, value: config.value })
+        .from(config)
+        .where(inArray(config.id, ['IS_FINAL'])),
+      (err, rows) => {
+        if (err || !rows) return this.fail(res, err);
+
+        const values = new Map(rows.map((row) => [row.id, row.value]));
+        const finalValue = values.get('IS_FINAL');
+
+        return Utils.response(res, HttpStatus.OK, true, 'Success!', null, {
+          isFinal: finalValue
+            ? Utils.isFinalYear(finalValue, Utils.getThisYear())
+            : false,
+        });
       },
     );
   }

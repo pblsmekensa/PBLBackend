@@ -16,6 +16,11 @@ export class ConfigsController {
     return this.configsService.getHomeIcon(res);
   }
 
+  @Get('getInfo')
+  getInfo(@Res() res: Response): void {
+    return this.configsService.getInfo(res);
+  }
+
   @Get('getTicm')
   @UseGuards(AuthGuard)
   getTicm(@Res() res: Response): void {

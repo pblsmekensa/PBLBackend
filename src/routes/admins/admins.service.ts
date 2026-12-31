@@ -140,15 +140,6 @@ export class AdminService {
     );
   }
 
-  getInfo(res: Response) {
-    this.isFinal((err, final) => {
-      if (err || final === null) return this.fail(res, err);
-      return Utils.response(res, HttpStatus.OK, true, 'Success!', null, {
-        isFinal: final,
-      });
-    });
-  }
-
   /* Log scan terbaru lebih dulu, dengan paginasi (limit default 20, maksimal 100). */
   getLogs(res: Response, pageRaw?: string, limitRaw?: string) {
     const page = Math.max(1, Number.parseInt(pageRaw ?? '1', 10) || 1);
