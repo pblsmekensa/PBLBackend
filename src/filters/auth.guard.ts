@@ -11,11 +11,11 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, gt } from 'drizzle-orm';
 import { DB } from '../database/database.provider';
 import type { Database } from '../database/database.provider';
 import { session } from '../database/drizzle/schema';
-import { Utils } from '../utils/Utils';
+import { loginSessionFilter } from '../utils/loginSession';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -25,23 +25,15 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<Request>();
-    const sessionId = Utils.getCookie(req, String(process.env['COOKIE_KEY']));
-
-    if (!sessionId) this.reject();
+    const loginSession = loginSessionFilter(req);
+    if (!loginSession) this.reject();
 
     try {
       const rows = await this.db
         .select({ id: session.id })
         .from(session)
         .where(
-          and(
-            eq(session.id, sessionId!),
-            gt(session.expiredAt, new Date().toISOString()),
-            /*
-             * Hanya sesi bertipe login yang diterima; token websocket (key berbeda) tidak bisa dipakai untuk login.
-             */
-            eq(session.key, String(process.env['COOKIE_KEY'])),
-          ),
+          and(loginSession, gt(session.expiredAt, new Date().toISOString())),
         )
         .limit(1);
 

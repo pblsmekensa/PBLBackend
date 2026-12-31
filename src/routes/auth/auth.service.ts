@@ -11,6 +11,7 @@ import type { Database } from '../../database/database.provider';
 import { session, user } from '../../database/drizzle/schema';
 import { toCallback, Callback } from '../../types/types.dto';
 import { eq, lt, and, gt, or } from 'drizzle-orm';
+import { loginSessionFilter } from '../../utils/loginSession';
 import { Password } from '../../utils/Password';
 
 /* Masa berlaku sesi/cookie dalam milidetik. */
@@ -75,7 +76,11 @@ export class AuthService {
     );
   }
 
-  signIn(res: Response, username: string, pwd: string, origin: string | null) {
+  signIn(res: Response, username: string, pwd: string, app?: string) {
+    const cookieKey = String(
+      process.env[app === 'ticm' ? 'COOKIE_KEY_TICM' : 'COOKIE_KEY'] ?? '',
+    );
+    if (!cookieKey) return this.fail(res, 'Nama cookie login belum diatur');
     if (!username || !pwd) {
       return Utils.response(
         res,
@@ -142,7 +147,7 @@ export class AuthService {
                   id: logId,
                   loginAt: nowIso,
                   expiredAt: new Date(now + maxAge).toISOString(),
-                  key: String(getKey),
+                  key: cookieKey,
                   username: rows[0].username,
                 }),
                 (err) => {
@@ -175,10 +180,13 @@ export class AuthService {
     const loginKey = String(process.env['COOKIE_KEY']);
     const wsKey = String(process.env['COOKIE_WS']);
     const sessionId = req.cookies?.[loginKey];
+    const ticmKey = String(process.env['COOKIE_KEY_TICM'] ?? '');
+    const ticmId = req.cookies?.[ticmKey];
     const wsToken = req.cookies?.[wsKey];
 
     const done = () => {
       res.clearCookie(loginKey, this.cookieOptions());
+      if (ticmKey) res.clearCookie(ticmKey, this.cookieOptions());
       res.clearCookie(wsKey, this.cookieOptions());
       return Utils.response(res, HttpStatus.OK, true, 'Success!');
     };
@@ -188,6 +196,8 @@ export class AuthService {
       conditions.push(
         and(eq(session.id, sessionId), eq(session.key, loginKey)),
       );
+    if (ticmId)
+      conditions.push(and(eq(session.id, ticmId), eq(session.key, ticmKey)));
     if (wsToken)
       conditions.push(and(eq(session.id, wsToken), eq(session.key, wsKey)));
 
@@ -277,19 +287,15 @@ export class AuthService {
   }
 
   private checkInfoLog(req: Request, callback: Callback<boolean | any>): void {
-    const sessionId = Utils.getCookie(req, String(process.env['COOKIE_KEY']));
-    if (!sessionId) return callback(null, false);
+    const loginSession = loginSessionFilter(req);
+    if (!loginSession) return callback(null, false);
 
     toCallback(
       this.db
         .select({ id: session.id, username: session.username })
         .from(session)
         .where(
-          and(
-            eq(session.id, sessionId!),
-            gt(session.expiredAt, new Date().toISOString()),
-            eq(session.key, String(process.env['COOKIE_KEY'])),
-          ),
+          and(loginSession, gt(session.expiredAt, new Date().toISOString())),
         )
         .limit(1),
       (err, r) => {

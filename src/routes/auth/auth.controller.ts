@@ -34,9 +34,9 @@ export class AuthController {
     @Res() res: Response,
     @Body('username') username: string,
     @Body('pwd') pwd: string,
-    @Body('origin') origin: string | null,
+    @Body('app') app?: string,
   ): void {
-    return this.authService.signIn(res, username, pwd, origin);
+    return this.authService.signIn(res, username, pwd, app);
   }
 
   @Post('signOut')
