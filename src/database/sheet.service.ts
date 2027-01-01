@@ -109,7 +109,7 @@ export class SheetsService {
               startRowIndex: i,
               endRowIndex: i + 1,
               startColumnIndex: 0, // A
-              endColumnIndex: 4, // sampai D (eksklusif)
+              endColumnIndex: 3, // sampai C saja
             },
             shiftDimension: 'ROWS',
           },
