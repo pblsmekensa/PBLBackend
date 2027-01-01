@@ -48,23 +48,29 @@ export class ScannerKeyGuard implements CanActivate {
     ip: unknown,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.devices.assertAllowed(headers['x-device-id'], (err, blocked) => {
-        if (err) return reject(new Error(err));
-        if (blocked) return reject(blocked);
-        return resolve();
-      }, { appVersion: headers['x-app-version'], ip: headers['x-forwarded-for'] || ip });
+      this.devices.assertAllowed(
+        headers['x-device-id'],
+        (err, blocked) => {
+          if (err) return reject(new Error(err));
+          if (blocked) return reject(blocked);
+          return resolve();
+        },
+        {
+          appVersion: headers['x-app-version'],
+          ip: headers['x-forwarded-for'] || ip,
+        },
+      );
     });
   }
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest();
+    const sheetKey = req.headers['x-sheet-key'];
     const scannerKey = req.headers['x-scanner-key'];
-    const ssKey = req.headers['x-sheet-key'];
 
-    // Pakai scanner key kalau ada, kalau tidak pakai SS key
-    const useScanner = typeof scannerKey === 'string' && scannerKey.length > 0;
-    const key = useScanner ? scannerKey : ssKey;
-    const expected = process.env[useScanner ? 'SCANNER_KEY' : 'SHEET_KEY'];
+    const isSheet = typeof sheetKey === 'string' && sheetKey.length > 0;
+    const key = isSheet ? sheetKey : scannerKey;
+    const expected = isSheet ? process.env.SHEET_KEY : process.env.SCANNER_KEY;
 
     if (typeof key !== 'string' || !expected)
       throw new UnauthorizedException('Key tidak valid');
@@ -76,18 +82,18 @@ export class ScannerKeyGuard implements CanActivate {
       throw new UnauthorizedException('Key tidak valid');
 
     await this.checkVersion(req.headers['x-app-version']);
-    /* Request dari spreadsheet dilewati utk cek blokir. */
-    /* Ditentukan dari key yang dipakai, bukan dari header versi yang bisa diisi sembarang. */
-    if (useScanner) {
-      await this.assertDevice(req.headers, req.ip);
-    }
+
+    /* Request dari spreadsheet dilewati utk cek blokir.
+     Ditentukan dari key yang dipakai, bukan dari header versi. */
+    if (!isSheet) await this.assertDevice(req.headers, req.ip);
+
     return true;
   }
 
   private async checkVersion(header: unknown): Promise<void> {
     const raw = typeof header === 'string' ? header.trim() : '';
     // versi khusus spreadsheet, karena API ini juga dipakai di sana
-    if (raw === '-1') return;
+    if (raw === String(process.env['SHEET_VER'])) return;
 
     const latest = await this.versions.getLatestVersion();
     if (!latest) return;
